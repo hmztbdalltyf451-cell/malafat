@@ -1,0 +1,66 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          ZIP=$(ls -t ./*.zip | head -n 1)
+          test -n "$ZIP" || { echo "No ZIP file in repository root"; exit 1; }
+          unzip -q -o "$ZIP" -d "$RUNNER_TEMP/src"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.44.0'
+          cache: true
+
+      - name: Create and assemble project
+        run: |
+          SRC="$RUNNER_TEMP/src"
+          flutter create --org com.jaysi --project-name malafatak --platforms android app
+          MAIN=app/android/app/src/main
+          rm -rf app/lib app/test
+          cp -r "$SRC/lib" app/lib
+          cp "$SRC/pubspec.yaml" app/pubspec.yaml
+          cp "$SRC/native/AndroidManifest.xml" $MAIN/AndroidManifest.xml
+          find $MAIN -name 'MainActivity.kt' -delete
+          mkdir -p $MAIN/java/com/jaysi/malafatak
+          cp "$SRC"/native/java/*.java $MAIN/java/com/jaysi/malafatak/
+          cp -r "$SRC"/native/res/. $MAIN/res/
+          mkdir -p "$HOME/.android"
+          cp "$SRC/keys/debug.keystore" "$HOME/.android/debug.keystore"
+
+      - name: Build
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk ../malafatak.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: malafatak-apk
+          path: malafatak.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: ملفاتك ${{ github.run_number }}
+          files: malafatak.apk
